@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * temp_sensor.dts - 真实板子上温度传感器的设备树节点（虚拟环境不用，面试讲）
+ *
+ * 虚拟环境没有设备树，用 sysfs new_device 实例化 + i2c_device_id 匹配：
+ *     echo temp_sensor 0x48 > /sys/bus/i2c/devices/i2c-N/new_device
+ *
+ * 真实板子在 DTS 里写 compatible + reg + interrupts，内核解析 DT 生成
+ * i2c_client，驱动 of_match_table 匹配。两条路径代码都保留了。
+ * 面试讲法见 DESIGN.md 4.0。
+ */
+
+&i2c1 {
+	status = "okay";
+
+	temp_sensor@48 {
+		compatible = "monitor,temp-sensor";
+		reg = <0x48>;
+		/* data-ready 中断：真实传感器才有，i2c-stub 不产生。
+		 * Day 2 起的 timer 轮询是虚拟环境的替代方案。 */
+		interrupt-parent = <&gpio1>;
+		interrupts = <2 IRQ_TYPE_EDGE_FALLING>;
+		/* 采样间隔（Day 2 timer 用，单位毫秒） */
+		monitor,interval-ms = <500>;
+	};
+};

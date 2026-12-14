@@ -1,0 +1,124 @@
+# 开发日志 · Day 4 watchdog（edge_watchdog 看门狗驱动）
+
+> 本文件记录 Day 4 的完整过程：做了什么、踩了什么坑、沉淀了哪些经验。
+> **用途**：供另一个对话编写「面试环节」时参考——可直接抽取里面的
+> 「面试讲点」「踩坑经验」「口述话术」，不用重新读代码。
+>
+> 记录时间：2026-12-14
+
+---
+
+## 一、做了什么
+
+在 Day 3 跑通的 L0 完整链路（temp_sensor + collector + server）基础上，新增 L1 的 **watchdog 看门狗驱动**，并**实跑验证通过**。
+
+| 文件 | 操作 | 说明 |
+|---|---|---|
+| `kernel/edge_watchdog/edge_watchdog.c` | 新增 | 核心驱动（misc + timer 倒计时 + 标准 watchdog ioctl + 超时 panic） |
+| `kernel/edge_watchdog/Makefile` | 新增 | `obj-m += edge_watchdog.o` |
+| `user/watchdog_ctl/watchdog_ctl.c` | 新增 | 喂狗测试工具（`-g` 读超时 / `-s` 设超时 / `-l` 循环喂 / `-t` 触发 panic） |
+| `user/watchdog_ctl/Makefile` | 新增 | 用户态工具构建 |
+| `monitor-terminal/Makefile` | 改 | `KERNEL_DIRS` 加 `edge_watchdog`，`USER_DIRS` 加 `watchdog_ctl` |
+| `monitor-terminal/verify.md` | 改 | 追加 Day 4 验证步骤 + 排查表 + 验收勾选 |
+
+**功能范围**（与 DESIGN.md §4.2 对齐）：
+- misc 设备，节点 `/dev/watchdog`
+- `timer_list` 倒计时，默认 15s 超时
+- 标准 watchdog ioctl：`WDIOC_GETTIMEOUT` / `WDIOC_SETTIMEOUT` / `WDIOC_KEEPALIVE`
+- 超时动作 `panic()`（模拟真实硬件复位语义）
+- 单持有者约束（同一时刻只允许一个进程 open）
+
+---
+
+## 二、验证结果（已实跑 ✅）
+
+在 Ubuntu 虚拟机（内核 6.8.0-136-generic）实跑通过：
+
+```
+make                 # 编译通过，生成 edge_watchdog.ko + watchdog_ctl
+sudo insmod kernel/edge_watchdog/edge_watchdog.ko
+ls -l /dev/watchdog  # crw-rw-rw- 1 root root 10, 263   ← minor 263（动态分配）
+cat /proc/misc | grep watchdog  # 263 watchdog
+dmesg                # edge_watchdog: loaded, /dev/watchdog, timeout=15s
+
+./watchdog_ctl -g    # 当前超时: 15 秒
+./watchdog_ctl -s 20 # 设置超时 20 秒
+./watchdog_ctl -g    # 当前超时: 20 秒
+./watchdog_ctl -l 5  # 循环喂狗 5 秒（每 1 秒一次）→ 不 panic
+```
+
+**待测两项**（危险动作，面试前按 verify.md 第 4/5 节单独做）：
+1. 单持有者 `-EBUSY`：一个终端持有 fd，另一个再 open 报 `Device or resource busy`
+2. panic 演示 `-t`：会重启虚拟机，**务必先打快照**
+
+---
+
+## 三、踩过的坑（重点，面试可讲）
+
+### 坑 1：模块名与内核自带 watchdog 框架冲突（本次最大的坑）
+
+**现象**：`insmod watchdog.ko` 报 `Invalid parameters`，`/dev/watchdog` 建不出来。
+
+**根因**：Ubuntu 6.8 内核自带一个 `watchdog` 框架模块（`CONFIG_WATCHDOG`）且已加载，我们的模块也叫 `watchdog`，同名导致 `insmod` 报 `module is already loaded`（dmesg 最后一条实锤）。这个框架模块是「框架」不是「设备」，所以它虽然加载了却没有创建 `/dev/watchdog` 节点，造成「明明加载成功却找不到节点」的迷惑现象。
+
+**解决**：模块名改 `edge_watchdog`（目录、`obj-m`、`pr_fmt` 一并改），节点名保持 `/dev/watchdog` 不变。
+
+**面试价值**：这是真实工程里常见的「命名冲突」坑。讲出来体现你不是只会照书敲代码，而是真的在真机上排过障、会看 `dmesg` 定位根因。
+
+### 坑 2：标准 minor 130 被占用，改用动态分配
+
+**现象/背景**：既然系统自带 watchdog 框架模块，它很可能已经占了标准 `WATCHDOG_MINOR`(130)。
+
+**解决**：`miscdevice.minor` 从写死的 `WATCHDOG_MINOR` 改成 `MISC_DYNAMIC_MINOR`，让内核动态分配空闲 minor（本机分到 263），节点名仍叫 `watchdog`。
+
+**面试讲点（DESIGN.md §4.2 早有预案）**：标准 minor 130 是「对现成 watchdog 工具的契约」——真实环境无冲突时用它，用户态 `watchdog` 命令能零改动对接；本机有框架模块占位时退而求其次用动态 minor，**节点名契约保持不变**。这是「契约优先、实现可替换」的工程思维。
+
+### 坑 3：misc 设备节点默认 600 权限，用户态打不开
+
+**现象**：`./watchdog_ctl -g` 报 `open /dev/watchdog: Permission denied`。
+
+**根因**：`misc_register` 创建的节点默认 `crw-------`（600），只有 root 能访问。
+
+**解决**：测试期 `sudo chmod 666 /dev/watchdog`（或 `sudo` 跑工具）。
+
+**面试讲点**：看门狗是「高危资源」（喂错/关错会让系统 panic），默认 root-only 是合理安全设计；生产用 udev 规则按需放开。与 Day3 collector 的 `Permission denied` 是同一个坑的重复出现，说明「字符设备节点权限」是贯穿项目的固定注意点。
+
+### 坑 4（遗留，Day3 的）：collector.c `truncate` 的 `warn_unused_result` warning
+
+**现象**：`make` 时 `collector.c:284` 报 `ignoring return value of 'truncate' ... [-Wunused-result]`。
+
+**根因**：`(void)truncate(g_cache, 0)` 压不掉 `warn_unused_result` 属性，编译器照样警告。
+
+**状态**：**未修**（不影响运行，只是编译不零 warning）。verify.md 里已记录根因。若想让 `make` 完全零 warning（面试现场演示更干净），把 284 行改成真实处理返回值即可，一两行的事。
+
+---
+
+## 四、面试讲点清单（供面试环节抽取）
+
+watchdog 有 4 个「必被追问 + 能讲出深度」的点，都已写进代码注释：
+
+1. **为什么用 misc 不用手写 cdev 三件套**：看门狗只有一个设备、还要占标准 minor，`misc_register` 一个调用搞定「主设备号 10 + minor 分配 + cdev + 设备节点」，比 Day1 手写 `alloc_chrdev_region + cdev_add + device_create` 省一半。misc 就是给杂项小设备的糖衣——「能用框架就用框架」。
+
+2. **看门狗语义 = 救死机**：喂狗超时 = 守护进程停了 = 系统卡死，唯一动作是 `panic()`（模拟真实硬件复位），不是打日志。用「日志 + 假装超时系统还活着」不诚实，面试官一问「超时后系统还在跑，看门狗有什么用」就露馅。（ADR#5）
+
+3. **panic 前 `del_timer` 用非 sync 版**（最深水点）：超时回调运行在 timer 软中断上下文，`del_timer_sync` 会等待回调结束 → 自己等自己 → 死锁。用 `del_timer` 只做「标记删除」不等待，正好安全。对比：`exit` 里 `del_timer_sync` 是对的，因为 exit 在进程上下文、不在回调内。（DESIGN.md §4.2、Q13）
+
+4. **用标准 `WDIOC_*` ioctl 不自造命令**：`WDIOC_GETTIMEOUT/SETTIMEOUT/KEEPALIVE` 是 `<linux/watchdog.h>` 标准命令，用户态现成 `watchdog` 工具零改动对接——「遵守内核既有 API 约定」的工程素养。
+
+**一个主动做的设计取舍（可主动讲）**：`release` 时不停止 timer——关闭 fd 后无人喂狗，仍按最后一次喂狗继续倒数并最终 panic。这模拟了真实硬件看门狗「使能后关不掉」的特性，也是「看门狗守护进程崩溃后系统仍应复位」的可靠性目标。若改成软关闭（关 fd 即停狗）就违背了这个可靠性目标。
+
+**「复位 vs 降载」口径**（watchdog 与 thermal_guard 的对比，面试高频追问）：看门狗超时 = 设备已死（喂狗停了），动作是复位（panic）；过热告警 = 设备还活着（只是温度高），动作是分级降载/告警。一个救「死机」一个救「过载」，本质不同。（DESIGN.md §4.3）
+
+---
+
+## 五、给「面试环节」对话的关键提示
+
+1. **当前真实进度**：Day 1-4 已全部实跑通过（temp_sensor 完整驱动 + collector + server 端到端 + watchdog）。这是「一条完整链路讲透 + 一个独立协同驱动」的配置，面试够硬，**不必再写 thermal_guard 代码**（拿 DESIGN.md §4.3 讲设计即可）。
+
+2. **最该花时间的是「讲透」不是「再写」**：用户明确担心「时间不够 + 写了讲不透」，所以后续应聚焦把 Day1-4 的口述串起来，而不是继续铺代码。
+
+3. **DESIGN.md 是面试讲稿的权威来源**：§1.3 分阶段策略、§4 各驱动设计、§11 面试讲稿与 Q&A、§10 ADR 表（★主讲 #2/#5/#9/#14）都已写好，面试环节直接引用，不要另起炉灶。
+
+4. **本次新增的「模块名冲突」「minor 动态分配」「节点权限」三个坑** 是新的、DESIGN.md 里没有的实战素材，面试环节可以补充进去，作为「真机排障经验」的加分项。
+
+5. **遗留小尾巴**：collector.c 的 `truncate` warning 未修（见坑 4），若面试要现场 `make`，建议先修掉保证零 warning。

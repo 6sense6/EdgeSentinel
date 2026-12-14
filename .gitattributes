@@ -1,0 +1,13 @@
+# 强制 LF 换行符（代码在 Ubuntu 上编辑，Windows 上不应转成 CRLF）
+# 否则 Makefile / shell 脚本 / .c 文件同步回 Ubuntu 会因 CRLF 出问题
+* text=auto
+*.c   text eol=lf
+*.h   text eol=lf
+*.dts text eol=lf
+*.dtsi text eol=lf
+Makefile text eol=lf
+*.mk  text eol=lf
+*.sh  text eol=lf
+*.md  text eol=lf
+*.gitignore text eol=lf
+*.gitattributes text eol=lf
