@@ -122,3 +122,28 @@ watchdog 有 4 个「必被追问 + 能讲出深度」的点，都已写进代�
 4. **本次新增的「模块名冲突」「minor 动态分配」「节点权限」三个坑** 是新的、DESIGN.md 里没有的实战素材，面试环节可以补充进去，作为「真机排障经验」的加分项。
 
 5. **遗留小尾巴**：collector.c 的 `truncate` warning 未修（见坑 4），若面试要现场 `make`，建议先修掉保证零 warning。
+
+---
+
+## 六、Git 上传 GitHub + README 重构（2026-12-14 晚）
+
+### 6.1 做了什么
+
+1. **清理编译产物**：扫描确认 Windows 备份目录无 `.ko/.o/二进制/数据文件` 残留；补全 `.gitignore`（加 `watchdog_ctl`、`*.csv`、`*.log`、`cache.log`、`*.cache.mk`）。
+2. **新增 `.gitattributes`**：强制 `*.c/*.h/Makefile/*.sh/*.md` 等文件保持 LF 换行符——代码在 Ubuntu 上编辑，Windows 上若不强制 LF，git 会转成 CRLF，Makefile 同步回 Ubuntu 会出问题。
+3. **为空目录加 `.gitkeep`**：`kernel/{accel_sensor,ext,sensor_core,thermal_guard}` 四个预留目录（L2/L3 阶段）git 不跟踪空目录，加 `.gitkeep` 让演进规划的目录结构真实可见。
+4. **初始化仓库**（根放 `矿用设备状态监测终端/`，仓库名 `EdgeSentinel`）+ 单次 commit + 推送公开仓库 `6sense6/EdgeSentinel`。
+5. **README 重构**：改成纯项目口吻的标准开源项目门面（功能特性 / 架构 / 进度 / 快速开始 / 目录 / License），移除「面试」「练手」「Day N」等内部视角词；**并删掉了 README 里的「文档」章节**（不再引导访客看到 DESIGN.md / DEV_LOG 等内部文档）。
+
+### 6.2 关键决策与经验
+
+- **仓库根放哪**：选「项目目录」而非「工作区根」，仓库只含 EdgeSentinel 项目本体，`rules/`、`AGENTS.md` 等 AI 协作脚手架不进公开仓库。
+- **git 推送认证用 SSH**：HTTPS 推送会触发 GitHub 2FA 验证码（用户收不到，卡住），改用 SSH（`git@github.com:6sense6/EdgeSentinel.git`）后一次通过。**经验：以后推送优先用 SSH，避免 HTTPS 的 2FA/Token 麻烦。**
+- **commit 组织**：用户选「单个 commit」而非按 Day 分 commit（省事，但失去开发脉络展示）。
+- **内部文档的隐藏方式**：用户诉求是「README 不引导内部文档，但文档文件本身保留在原路径、不改内容」。最终做法是**只删 README 的「文档」章节**，文件仍留在仓库（点文件列表可见）。若以后要「彻底不公开」，需从 git 移除文件（`.gitignore` + `git rm --cached`），本地保留。
+
+### 6.3 给后续对话的提示
+
+- 仓库地址：https://github.com/6sense6/EdgeSentinel （公开，SSH 认证）。
+- 日常同步流程（以后改代码）：Ubuntu 改代码 → Xftp 同步回 Windows → `git add/commit/push`。
+- **README 已不再列「文档」章节**，但 DESIGN.md / docs/DEV_LOG.md / STARTUP_PROMPT.md 等文件仍在仓库内、本地路径不变，面试准备照常用。
