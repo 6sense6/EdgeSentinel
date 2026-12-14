@@ -1,6 +1,6 @@
 # EdgeSentinel · 矿用设备状态监测终端
 
-零硬件的 Linux 驱动练手项目：`i2c-stub` 模拟传感器总线 → 内核驱动采样 → 用户态采集守护进程 → TLV 协议 → TCP 上报服务端。目标是把 I2C 子系统、字符设备、定时器/workqueue、阻塞/非阻塞/poll、并发保护、sysfs、调试方法串成一条能讲透的真实数据链路。
+零硬件的 Linux 驱动项目：`i2c-stub` 模拟传感器总线 → 内核驱动采样 → 用户态采集守护进程 → TLV 协议 → TCP 上报服务端。项目串联了 I2C 子系统、字符设备、定时器/workqueue、阻塞/非阻塞/poll、并发保护、sysfs、调试方法，构成一条完整的数据采集与上报链路。
 
 ## 当前状态
 
@@ -11,8 +11,8 @@
 | user/collector | ✅ Day 3 跑通（epoll 采集 + TLV + 断线环形缓冲重连） |
 | server | ✅ Day 3 跑通（TCP 收包 + TLV 解析 + CRC + CSV） |
 | kernel/edge_watchdog | ✅ Day 4 跑通（misc + timer + panic，模块名避开内核自带 watchdog 框架） |
-| kernel/thermal_guard | ⏳ L1 待开发（面试拿 DESIGN.md §4.3 讲设计即可） |
-| kernel/sensor_core / accel_sensor | ⏳ L2（面试后） |
+| kernel/thermal_guard | ⏳ L1 待开发（设计见 DESIGN.md §4.3） |
+| kernel/sensor_core / accel_sensor | ⏳ L2 后续阶段 |
 
 ## 环境
 
@@ -63,7 +63,7 @@ monitor-terminal/            ← 可直接传 Ubuntu 的代码包（Xftp 整个�
   scripts/                   setup_env.sh / check_env.sh
   verify.md                  当前任务验证步骤
 docs/                        WORKFLOW / ENV_SETUP / STUDY_MAP（文档，不传 Ubuntu）
-DESIGN.md                    设计蓝图（架构、ADR、面试讲稿）
+DESIGN.md                    系统设计（架构、技术决策 ADR、演进规划）
 ```
 
 ## 文档
@@ -71,9 +71,9 @@ DESIGN.md                    设计蓝图（架构、ADR、面试讲稿）
 | 文档 | 内容 |
 |---|---|
 | [STARTUP_PROMPT.md](STARTUP_PROMPT.md) | 新对话启动提示词（复制即用，让 AI 快速读懂项目再开发） |
-| [DESIGN.md](DESIGN.md) | 系统设计、分阶段路线、ADR、面试讲稿、§13 底层框架与编码约定 |
+| [DESIGN.md](DESIGN.md) | 系统设计、分阶段路线、技术决策（ADR）、底层框架与编码约定 |
 | [docs/WORKFLOW.md](docs/WORKFLOW.md) | 开发链路：VS Code Remote-SSH + Xshell/Xftp |
 | [docs/ENV_SETUP.md](docs/ENV_SETUP.md) | 环境准备与常见坑 |
 | [docs/STUDY_MAP.md](docs/STUDY_MAP.md) | 正点原子教程章节取舍 |
-| [docs/DEV_LOG.md](docs/DEV_LOG.md) | 开发日志：各 Day 做了什么、踩的坑、经验（供面试环节参考） |
+| [docs/DEV_LOG.md](docs/DEV_LOG.md) | 开发日志：各阶段进展、遇到的问题与经验总结 |
 | [verify.md](monitor-terminal/verify.md) | 当前任务的验证步骤 |
