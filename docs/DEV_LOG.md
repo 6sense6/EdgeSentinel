@@ -1,6 +1,6 @@
-# 开发日志 · Day 4 watchdog（edge_watchdog 看门狗驱动）
+# EdgeSentinel 开发日志
 
-> 本文件记录 Day 4 的完整过程：做了什么、踩了什么坑、沉淀了哪些经验。
+> 完整记录项目 Day 1 → Day 4 的开发过程：每个阶段做了什么、踩了什么坑、沉淀了哪些经验。
 > **用途**：供另一个对话编写「面试环节」时参考——可直接抽取里面的
 > 「面试讲点」「踩坑经验」「口述话术」，不用重新读代码。
 >
@@ -8,9 +8,49 @@
 
 ---
 
-## 一、做了什么
+## Day 1 — temp_sensor 最简字符设备（cdev + i2c 匹配 + read）
+
+**做了什么**：搭建 temp_sensor 温度驱动的最简骨架——字符设备（cdev）+ i2c 设备匹配 + probe + `/dev/temp_sensor` + read 读寄存器原值。确立 7 节文件结构（头文件/数据结构/传感器IO层/cdev层/注册工具/i2c框架/生命周期），为 L2 提取 sensor_core 留「手术标记」。
+
+**踩坑与经验**：
+- **缺 gcc-12**：内核 6.8 用 gcc-12 编译，Ubuntu 22.04 默认只有 gcc-11，`make` 报 `gcc-12 not found`（错误 127）→ `apt install gcc-12`。
+- **`class_create` 单参数**：6.4 起移除 owner 参数，6.8 写 `class_create(name)`，不传 `THIS_MODULE`（5.x 是双参数）。
+- **`i2c_driver.probe` 单参数**：6.8 是 `int (*probe)(struct i2c_client *)`，非 5.x 双参数 `(client, id)`，否则编译报 `incompatible-pointer-types`。
+- **验证顺序**：必须「delete_device → i2cset 注入 → new_device」，若先绑定再 i2cset 会撞 `Device or resource busy`（驱动 probe 占用地址后 i2c-dev 无法再写）。
+- **命名规范**：去掉 ht_ 前缀，按功能命名；设备节点 `/dev/temp_sensor`，sysfs class `sensors`。
+
+---
+
+## Day 2 — temp_sensor 两段式采样 + 阻塞/非阻塞 + poll + sysfs
+
+**做了什么**：给 temp_sensor 加 timer+work 两段式采样（timer 软中断只触发、work 进程上下文做 I2C）、等待队列、阻塞/非阻塞读、poll、sysfs（`temp` 属性 + `interval_ms` 可配置采样周期）。
+
+**核心设计（面试讲点，ADR#2）**：
+- **为什么两段式**：timer 回调在软中断上下文（TIMER_SOFTIRQ），禁止睡眠；而 `i2c_smbus_read_byte_data` 底层持 adapter mutex、可能因 clock stretching 睡眠。所以「何时采」（timer）与「怎么采」（work）分开，缓存读写都在进程上下文统一用 mutex 保护，无需 spinlock。
+- **read 返回结构体 `struct temp_reading`**（`{s64 ts_us; s32 milli_c}`）：内核/用户态共享 ABI，带内核时间戳（采样在 work 里打点最准，用户态上报无需补时间）。
+- **sysfs 属性名不能用 `current`**：它是内核保留宏（`asm/current.h` 里 `#define current get_current()`），`DEVICE_ATTR_RO(current)` 会被宏替换导致编译错，故命名 `temp`。
+
+---
+
+## Day 3 — collector + server 端到端（用户态，不碰内核）
+
+**做了什么**：补上用户态完整数据链路——`collector` 采集守护进程（两线程：epoll 采集 + 上报）→ TLV 组帧 → TCP 上报 → `server` 收包解析落 CSV。新增共享协议头 `include/tlv_proto.h`（帧格式 `0x55 0xAA` + type + len(u16) + payload + CRC16，多项式 0x1021）。
+
+**核心设计（面试讲点）**：
+- **两线程而非单线程 select**：采集等内核事件、上报做网络 I/O + 定时重连，生命周期独立。
+- **环形缓冲（256 条）扛「短抖」零延迟 + cache.log 落盘扛「长断」持久不丢**，两者互补；重连后重放补传不丢。
+- **TCP 字节流无消息边界**：server 用「缓冲 + 状态机」逐字节找帧头定界，是 TLV 在流式传输下的标准做法。
+- **CRC 覆盖 type+len+payload 不含帧头**：帧头只做定界，不做完整性校验。
+
+**已实跑通过** ✅：注入 0x2a→4200 mC、0x1f→3100 mC，ts 递增、节奏 500ms；杀 server 断线 → 重启自动重连 + 补传不丢；data.csv 完整落盘，CRC 全通过。两个 bug 已修复沉淀到 DESIGN.md §11.4（故事三/四）：① collector 空转把 cache.log 灌到 251 万帧 → 读后 usleep 节流；② `(void)truncate()` 压不掉 `warn_unused_result` → 真实处理返回值。
+
+---
+
+## Day 4 — edge_watchdog 看门狗驱动
 
 在 Day 3 跑通的 L0 完整链路（temp_sensor + collector + server）基础上，新增 L1 的 **watchdog 看门狗驱动**，并**实跑验证通过**。
+
+### 做了什么
 
 | 文件 | 操作 | 说明 |
 |---|---|---|
@@ -30,7 +70,7 @@
 
 ---
 
-## 二、验证结果（已实跑 ✅）
+### 验证结果（已实跑 ✅）
 
 在 Ubuntu 虚拟机（内核 6.8.0-136-generic）实跑通过：
 
@@ -53,7 +93,7 @@ dmesg                # edge_watchdog: loaded, /dev/watchdog, timeout=15s
 
 ---
 
-## 三、踩过的坑（重点，面试可讲）
+### 踩过的坑（重点，面试可讲）
 
 ### 坑 1：模块名与内核自带 watchdog 框架冲突（本次最大的坑）
 
@@ -93,7 +133,7 @@ dmesg                # edge_watchdog: loaded, /dev/watchdog, timeout=15s
 
 ---
 
-## 四、面试讲点清单（供面试环节抽取）
+### 面试讲点清单（供面试环节抽取）
 
 watchdog 有 4 个「必被追问 + 能讲出深度」的点，都已写进代码注释：
 
@@ -111,7 +151,7 @@ watchdog 有 4 个「必被追问 + 能讲出深度」的点，都已写进代�
 
 ---
 
-## 五、给「面试环节」对话的关键提示
+### 给「面试环节」对话的关键提示
 
 1. **当前真实进度**：Day 1-4 已全部实跑通过（temp_sensor 完整驱动 + collector + server 端到端 + watchdog）。这是「一条完整链路讲透 + 一个独立协同驱动」的配置，面试够硬，**不必再写 thermal_guard 代码**（拿 DESIGN.md §4.3 讲设计即可）。
 
@@ -125,9 +165,9 @@ watchdog 有 4 个「必被追问 + 能讲出深度」的点，都已写进代�
 
 ---
 
-## 六、Git 上传 GitHub + README 重构（2026-12-14 晚）
+## Git 上传 GitHub + README 重构（2026-12-14 晚）
 
-### 6.1 做了什么
+### 做了什么
 
 1. **清理编译产物**：扫描确认 Windows 备份目录无 `.ko/.o/二进制/数据文件` 残留；补全 `.gitignore`（加 `watchdog_ctl`、`*.csv`、`*.log`、`cache.log`、`*.cache.mk`）。
 2. **新增 `.gitattributes`**：强制 `*.c/*.h/Makefile/*.sh/*.md` 等文件保持 LF 换行符——代码在 Ubuntu 上编辑，Windows 上若不强制 LF，git 会转成 CRLF，Makefile 同步回 Ubuntu 会出问题。
@@ -135,14 +175,14 @@ watchdog 有 4 个「必被追问 + 能讲出深度」的点，都已写进代�
 4. **初始化仓库**（根放 `矿用设备状态监测终端/`，仓库名 `EdgeSentinel`）+ 单次 commit + 推送公开仓库 `6sense6/EdgeSentinel`。
 5. **README 重构**：改成纯项目口吻的标准开源项目门面（功能特性 / 架构 / 进度 / 快速开始 / 目录 / License），移除「面试」「练手」「Day N」等内部视角词；**并删掉了 README 里的「文档」章节**（不再引导访客看到 DESIGN.md / DEV_LOG 等内部文档）。
 
-### 6.2 关键决策与经验
+### 关键决策与经验
 
 - **仓库根放哪**：选「项目目录」而非「工作区根」，仓库只含 EdgeSentinel 项目本体，`rules/`、`AGENTS.md` 等 AI 协作脚手架不进公开仓库。
 - **git 推送认证用 SSH**：HTTPS 推送会触发 GitHub 2FA 验证码（用户收不到，卡住），改用 SSH（`git@github.com:6sense6/EdgeSentinel.git`）后一次通过。**经验：以后推送优先用 SSH，避免 HTTPS 的 2FA/Token 麻烦。**
 - **commit 组织**：用户选「单个 commit」而非按 Day 分 commit（省事，但失去开发脉络展示）。
 - **内部文档的隐藏方式**：用户诉求是「README 不引导内部文档，但文档文件本身保留在原路径、不改内容」。最终做法是**只删 README 的「文档」章节**，文件仍留在仓库（点文件列表可见）。若以后要「彻底不公开」，需从 git 移除文件（`.gitignore` + `git rm --cached`），本地保留。
 
-### 6.3 给后续对话的提示
+### 给后续对话的提示
 
 - 仓库地址：https://github.com/6sense6/EdgeSentinel （公开，SSH 认证）。
 - 日常同步流程（以后改代码）：Ubuntu 改代码 → Xftp 同步回 Windows → `git add/commit/push`。
