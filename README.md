@@ -93,17 +93,6 @@ docs/                         开发文档
 DESIGN.md                     系统设计（架构、技术决策、演进规划）
 ```
 
-## 文档
-
-| 文档 | 内容 |
-|---|---|
-| [DESIGN.md](DESIGN.md) | 系统设计、分阶段路线、技术决策（ADR）、编码约定 |
-| [docs/WORKFLOW.md](docs/WORKFLOW.md) | 开发链路：VS Code Remote-SSH + Xshell/Xftp |
-| [docs/ENV_SETUP.md](docs/ENV_SETUP.md) | 环境准备与常见问题 |
-| [docs/STUDY_MAP.md](docs/STUDY_MAP.md) | 参考教程章节对应关系 |
-| [docs/DEV_LOG.md](docs/DEV_LOG.md) | 开发日志：各阶段进展、问题与经验总结 |
-| [monitor-terminal/verify.md](monitor-terminal/verify.md) | 验证步骤 |
-
 ## License
 
 GPL-2.0
